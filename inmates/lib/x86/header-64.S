@@ -80,8 +80,36 @@ start64:
 
 	mov $X86_CPUID_FEATURES, %eax
 	cpuid
-	shr $24,%ebx
-	mov %bl,smp_cpu_ids(%edi)
+	/* Start with the legacy 8-bit initial APIC ID. */
+	mov $X86_CPUID_FEATURES, %eax
+	cpuid
+	shr $24, %ebx
+	mov %ebx, %esi
+
+	/*
+	 * AMD exposes the full APIC ID via CPUID 0x8000001e when
+	 * TopologyExtensions are supported. Prefer it if it differs from
+	 * the legacy ID; on other CPUs keep the leaf 1 value.
+	 */
+	mov $0x80000000, %eax
+	cpuid
+	cmp $0x8000001e, %eax
+	jb 1f
+
+	mov $0x80000001, %eax
+	cpuid
+	bt $22, %ecx
+	jnc 1f
+
+	mov $0x8000001e, %eax
+	xor %ecx, %ecx
+	cpuid
+	cmp %esi, %eax
+	je 1f
+	mov %eax, %esi
+
+1:
+	mov %sil, smp_cpu_ids(%edi)
 
 	lock incl smp_num_cpus
 
