@@ -41,6 +41,7 @@
 #include <inmate.h>
 
 #define AUTHENTIC_AMD(n)	(((const u32 *)"AuthenticAMD")[n])
+#define HYGON_GENUINE(n)	(((const u32 *)"HygonGenuine")[n])
 
 void *stack = (void*)stack_top;
 
@@ -68,6 +69,11 @@ void arch_init_early(void)
 	    edx == AUTHENTIC_AMD(1) &&
 	    ecx == AUTHENTIC_AMD(2))
 		jailhouse_use_vmcall = false;
+	else if (ebx == HYGON_GENUINE(0) &&
+		edx == HYGON_GENUINE(1) &&
+		ecx == HYGON_GENUINE(2)) {
+		jailhouse_use_vmcall = false;
+	}
 
 	dtr.limit = sizeof(idt) - 1;
 	dtr.base = (unsigned long)&idt;
