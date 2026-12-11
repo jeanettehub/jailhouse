@@ -371,22 +371,22 @@ int iommu_add_pci_device(struct cell *cell, struct pci_device *device)
 		/* Root setup uses identity DMA before its mappings are ready. */
 		amd_iommu_set_dte_passthrough(cell, device);
 	else {
-	memset(dte, 0, sizeof(*dte));
+		memset(dte, 0, sizeof(*dte));
 
-	/* DomainID */
-	dte->raw64[1] = cell->config->id & 0xffff;
+		/* DomainID */
+		dte->raw64[1] = cell->config->id & 0xffff;
 
-	/* Translation information */
-	dte->raw64[0] = DTE_IR | DTE_IW |
-		paging_hvirt2phys(cell->arch.svm.npt_iommu_structs.root_table) |
-		DTE_PAGING_MODE_4_LEVEL | DTE_TRANSLATION_VALID | DTE_VALID;
+		/* Translation information */
+		dte->raw64[0] = DTE_IR | DTE_IW |
+			paging_hvirt2phys(cell->arch.svm.npt_iommu_structs.root_table) |
+			DTE_PAGING_MODE_4_LEVEL | DTE_TRANSLATION_VALID | DTE_VALID;
 
-	/* TODO: Interrupt remapping. For now, just forward them unmapped. */
+		/* TODO: Interrupt remapping. For now, just forward them unmapped. */
 
-	/* Flush caches, just to be sure. */
-	arch_paging_flush_cpu_caches(dte, sizeof(*dte));
+		/* Flush caches, just to be sure. */
+		arch_paging_flush_cpu_caches(dte, sizeof(*dte));
 
-	amd_iommu_inv_dte(iommu, bdf);
+		amd_iommu_inv_dte(iommu, bdf);
 	}
 
 	return 0;
