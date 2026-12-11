@@ -148,6 +148,7 @@ static struct amd_iommu {
 				   iommu++)
 
 static unsigned int iommu_units_count;
+static bool root_dma_mappings_ready;
 
 bool iommu_cell_emulates_ir(struct cell *cell)
 {
@@ -303,6 +304,46 @@ static struct dev_table_entry *get_dev_table_entry(struct amd_iommu *iommu,
 	return &devtable_seg[bdf & ~seg_mask];
 }
 
+static void amd_iommu_set_dte_passthrough(struct cell *cell,
+					 struct pci_device *device)
+{
+	struct amd_iommu *iommu = &iommu_units[device->info->iommu];
+	struct dev_table_entry *dte;
+
+	dte = get_dev_table_entry(iommu, device->info->bdf, false);
+	if (!dte)
+		return;
+
+	memset(dte, 0, sizeof(*dte));
+	dte->raw64[1] = cell->config->id & 0xffff;
+	/* Translation disabled; allow untranslated DMA during root setup. */
+	dte->raw64[0] = DTE_VALID | DTE_IR | DTE_IW;
+
+	arch_paging_flush_cpu_caches(dte, sizeof(*dte));
+	amd_iommu_inv_dte(iommu, device->info->bdf);
+}
+
+static void amd_iommu_set_dte_translated(struct cell *cell,
+					 struct pci_device *device)
+{
+	struct amd_iommu *iommu = &iommu_units[device->info->iommu];
+	struct dev_table_entry *dte;
+
+	dte = get_dev_table_entry(iommu, device->info->bdf, false);
+	if (!dte)
+		return;
+
+	memset(dte, 0, sizeof(*dte));
+	dte->raw64[1] = cell->config->id & 0xffff;
+	dte->raw64[0] = DTE_IR | DTE_IW |
+		paging_hvirt2phys(cell->arch.svm.npt_iommu_structs.root_table) |
+		DTE_PAGING_MODE_4_LEVEL | DTE_TRANSLATION_VALID | DTE_VALID;
+
+	/* Flush caches, just to be sure. */
+	arch_paging_flush_cpu_caches(dte, sizeof(*dte));
+	amd_iommu_inv_dte(iommu, device->info->bdf);
+}
+
 int iommu_add_pci_device(struct cell *cell, struct pci_device *device)
 {
 	struct dev_table_entry *dte = NULL;
@@ -326,6 +367,10 @@ int iommu_add_pci_device(struct cell *cell, struct pci_device *device)
 	if (!dte)
 		return -ENOMEM;
 
+	if (cell == &root_cell && !root_dma_mappings_ready)
+		/* Root setup uses identity DMA before its mappings are ready. */
+		amd_iommu_set_dte_passthrough(cell, device);
+	else {
 	memset(dte, 0, sizeof(*dte));
 
 	/* DomainID */
@@ -342,6 +387,7 @@ int iommu_add_pci_device(struct cell *cell, struct pci_device *device)
 	arch_paging_flush_cpu_caches(dte, sizeof(*dte));
 
 	amd_iommu_inv_dte(iommu, bdf);
+	}
 
 	return 0;
 }
@@ -484,6 +530,21 @@ void iommu_config_commit(struct cell *cell_added_removed)
 	if (cell_added_removed)
 		amd_iommu_init_fault_nmi();
 
+	if (cell_added_removed == &root_cell) {
+		struct pci_device *device;
+		unsigned int n;
+
+		/* Switch root devices from untranslated DMA to the root page
+		 * table.
+		 */
+		for (n = 0; n < root_cell.config->num_pci_devices; n++) {
+			device = &root_cell.pci_devices[n];
+			if (device->cell == &root_cell &&
+			    device->info->type != JAILHOUSE_PCI_TYPE_IVSHMEM)
+				amd_iommu_set_dte_translated(&root_cell, device);
+		}
+	}
+
 	for_each_iommu(iommu) {
 		/* Flush caches */
 		if (cell_added_removed) {
@@ -495,6 +556,9 @@ void iommu_config_commit(struct cell *cell_added_removed)
 		/* Execute all commands in the buffer */
 		amd_iommu_completion_wait(iommu);
 	}
+
+	if (cell_added_removed == &root_cell)
+		root_dma_mappings_ready = true;
 }
 
 struct apic_irq_message iommu_get_remapped_root_int(unsigned int iommu,
